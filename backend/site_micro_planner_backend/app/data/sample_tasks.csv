@@ -1,0 +1,13 @@
+task_id,task_name,zone,trade,duration_hours,priority_score,weather_sensitive,risk_level,manpower_required
+T001,Foundation Excavation,Zone A,Earthwork,8,0.9,Yes,Medium,6
+T002,Rebar Installation,Zone A,Structural,6,0.8,No,Low,4
+T003,Concrete Pouring - Slab,Zone B,Concrete,5,0.85,Yes,High,8
+T004,Formwork Assembly,Zone B,Carpentry,4,0.7,No,Low,3
+T005,Waterproofing Membrane,Zone A,Waterproofing,3,0.6,Yes,Medium,2
+T006,Electrical Conduit Rough-In,Zone C,Electrical,6,0.75,No,Low,3
+T007,Plumbing Underground,Zone C,Plumbing,5,0.65,No,Medium,4
+T008,Steel Column Erection,Zone D,Structural,7,0.95,Yes,High,10
+T009,Scaffolding Setup,Zone D,General,3,0.5,No,Low,4
+T010,Roof Truss Installation,Zone B,Structural,8,0.88,Yes,High,7
+T011,HVAC Ductwork,Zone C,Mechanical,4,0.55,No,Low,3
+T012,Masonry Block Wall,Zone A,Masonry,6,0.72,Yes,Medium,5

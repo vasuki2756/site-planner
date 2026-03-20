@@ -1,0 +1,68 @@
+# =========================
+# OS / Editor
+# =========================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+*.tmp
+
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# =========================
+# Node / Frontend
+# =========================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Build outputs
+dist/
+build/
+coverage/
+
+# =========================
+# Environment / Secrets
+# =========================
+.env
+.env.*
+!.env.example
+
+# Firebase / cloud credentials
+*firebase-key*.json
+firebase-key.json
+
+# =========================
+# App specific
+# =========================
+backend/site_micro_planing_frontend/dist/
+backend/site_micro_planing_frontend/.vite/
+backend/site_micro_planner_backend/site_micro_planner.db
+backend/site_micro_planner_backend/*.db
+backend/site_micro_planner_backend/*.sqlite3

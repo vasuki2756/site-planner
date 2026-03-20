@@ -1,0 +1,9 @@
+task_id,task_name,zone,trade,duration_hours,priority_score,weather_sensitive,dependency,risk_level,manpower_required
+T001,Site cleaning and setup,Zone-A,General,3,0.95,False,,Low,2
+T002,Mark foundation layout,Zone-A,Survey,2,0.92,False,T001,Low,2
+T003,Excavate footing trenches,Zone-A,Civil,5,0.90,True,T002,Medium,3
+T004,Rebar fixing for footing,Zone-A,Steel,4,0.88,False,T003,Medium,3
+T005,Footing concrete pour,Zone-A,Civil,4,0.93,True,T004,High,4
+T006,Column starter bars,Zone-A,Steel,3,0.84,False,T005,Medium,2
+T007,Masonry first lift,Zone-B,Masonry,4,0.78,False,,Low,3
+T008,Electrical conduit rough-in,Zone-B,Electrical,3,0.75,False,T007,Low,2

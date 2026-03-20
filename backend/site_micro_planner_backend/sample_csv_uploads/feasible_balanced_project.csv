@@ -1,0 +1,13 @@
+task_id,task_name,zone,trade,duration_hours,priority_score,weather_sensitive,dependency,risk_level,manpower_required
+B001,Gridline recheck,Block-1,Survey,2,0.90,False,,Low,2
+B002,PCC bed preparation,Block-1,Civil,4,0.91,False,B001,Low,3
+B003,Footing shuttering,Block-1,Carpentry,4,0.87,False,B002,Medium,3
+B004,Footing rebar cage,Block-1,Steel,5,0.89,False,B003,Medium,4
+B005,Footing concrete,Block-1,Civil,4,0.94,True,B004,High,4
+B006,Backfilling around footing,Block-1,Civil,3,0.80,False,B005,Low,3
+B007,Column reinforcement,Block-1,Steel,4,0.86,False,B005,Medium,3
+B008,Column formwork,Block-1,Carpentry,3,0.83,False,B007,Medium,3
+B009,Slab bottom conduit,Block-2,Electrical,4,0.76,False,,Low,2
+B010,Plumbing sleeve placement,Block-2,Plumbing,3,0.74,False,B009,Low,2
+B011,Scaffolding safety check,Block-2,Safety,2,0.88,False,,Low,1
+B012,Material handling staging,Block-2,Logistics,2,0.72,False,,Low,1

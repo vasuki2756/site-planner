@@ -1,0 +1,10 @@
+task_id,task_name,zone,trade,duration_hours,priority_score,weather_sensitive,dependency,risk_level,manpower_required
+R001,Indoor partition marking,Tower-1,Masonry,3,0.88,False,,Low,2
+R002,Interior block laying,Tower-1,Masonry,5,0.90,False,R001,Low,4
+R003,Electrical box fixing,Tower-1,Electrical,3,0.82,False,R002,Low,2
+R004,Concealed conduit routing,Tower-1,Electrical,4,0.84,False,R003,Low,2
+R005,Plumbing pipe sleeves,Tower-1,Plumbing,4,0.80,False,R002,Low,2
+R006,Gypsum channel layout,Tower-2,Finishing,3,0.78,False,,Low,2
+R007,Server room cable tray,Core,Electrical,4,0.86,False,,Medium,2
+R008,Pump room valve alignment,Basement,Mechanical,3,0.77,False,,Medium,2
+R009,Terrace waterproof membrane,Terrace,Civil,4,0.70,True,,Medium,3

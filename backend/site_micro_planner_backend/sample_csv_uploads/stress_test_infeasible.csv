@@ -1,0 +1,11 @@
+task_id,task_name,zone,trade,duration_hours,priority_score,weather_sensitive,dependency,risk_level,manpower_required
+S001,Major excavation package,Site-1,Civil,10,0.95,True,,High,6
+S002,Footing rebar package,Site-1,Steel,9,0.92,False,S001,High,5
+S003,Footing concrete package,Site-1,Civil,8,0.94,True,S002,High,6
+S004,Column reinforcement package,Site-1,Steel,8,0.90,False,S003,High,5
+S005,Column concrete package,Site-1,Civil,7,0.89,True,S004,High,5
+S006,Masonry full front,Site-2,Masonry,8,0.85,False,,Medium,4
+S007,Electrical rough-in full floor,Site-2,Electrical,7,0.84,False,S006,Medium,4
+S008,Plumbing rough-in full floor,Site-2,Plumbing,7,0.83,False,S006,Medium,4
+S009,Facade external prep,Site-3,Finishing,6,0.81,True,,High,4
+S010,Roof slab prep,Site-3,Civil,7,0.88,True,,High,5
