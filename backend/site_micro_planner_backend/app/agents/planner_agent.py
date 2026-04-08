@@ -1,7 +1,9 @@
 import json
 import joblib
 import os
+import re
 import pandas as pd
+from collections import defaultdict
 from typing import List, Dict, Any
 
 # Load the logistic regression risk model at module startup
@@ -47,6 +49,51 @@ ALLOWED_DISRUPTION_FACTORS = [
     "subcontractor_delay",
     "client_change",
 ]
+
+PHASE_KEYWORDS = [
+    (1, "site_prep", ["site prep", "mobilization", "clearing", "excavation", "grading", "survey"]),
+    (2, "foundation", ["foundation", "footing", "concrete", "formwork", "rebar", "piling", "slab"]),
+    (3, "structure", ["structure", "framing", "steel", "masonry", "roof", "beam", "column"]),
+    (4, "mep", ["electrical", "mechanical", "plumbing", "hvac", "utility", "wiring", "piping"]),
+    (5, "finishing", ["finish", "finishing", "paint", "flooring", "fixtures", "testing", "handover"]),
+]
+
+
+def _normalize_task_id(value: Any) -> str:
+    return str(value).strip()
+
+
+def _parse_dependencies(task: Dict[str, Any]) -> List[str]:
+    raw = task.get("dependency")
+    if raw is None:
+        return []
+
+    if isinstance(raw, list):
+        values = [str(v).strip() for v in raw]
+    else:
+        text = str(raw).strip()
+        if not text or text.lower() in {"none", "nan", "null", "n/a"}:
+            return []
+        values = [chunk.strip() for chunk in re.split(r"[,;|]", text)]
+
+    deps = []
+    for dep in values:
+        if not dep:
+            continue
+        if dep.lower() in {"none", "nan", "null", "n/a"}:
+            continue
+        dep_norm = _normalize_task_id(dep)
+        if dep_norm and dep_norm not in deps:
+            deps.append(dep_norm)
+    return deps
+
+
+def _infer_phase(task: Dict[str, Any]) -> Dict[str, Any]:
+    text = f"{task.get('task_name', '')} {task.get('trade', '')}".lower()
+    for rank, label, keywords in PHASE_KEYWORDS:
+        if any(k in text for k in keywords):
+            return {"phase_rank": rank, "phase_label": label}
+    return {"phase_rank": 3, "phase_label": "structure"}
 
 def _get_llm():
     global _llm_pipeline
@@ -153,6 +200,16 @@ class PlannerAgent:
         5. Build PM summary (use LLM if available, else template).
         """
 
+        # Normalize dependency and phase metadata up front.
+        for task in task_list:
+            task_id_norm = _normalize_task_id(task.get("task_id", ""))
+            task["_task_id_norm"] = task_id_norm
+            task["_dependencies"] = _parse_dependencies(task)
+            task["dependency_count"] = len(task["_dependencies"])
+            phase_info = _infer_phase(task)
+            task["_phase_rank"] = phase_info["phase_rank"]
+            task["_phase_label"] = phase_info["phase_label"]
+
         # --- Step 1: risk ---
         for task in task_list:
             compute_risk(task)
@@ -177,29 +234,96 @@ class PlannerAgent:
 
             task["_score"] = base - risk_penalty - w_penalty + rl_adj
 
-        # Sort by score descending
-        task_list.sort(key=lambda t: t.get("_score", 0), reverse=True)
-
-        # --- Step 3: select within manpower budget AND time constraints ---
+        # --- Step 3: dependency-aware selection within manpower and time constraints ---
         selected: List[Dict[str, Any]] = []
+        selected_ids = set()
         remaining_manpower = manpower_availability
-        
+        alerts: List[str] = []
+
         # Calculate total hours available in a workday (8 hours with 70% efficiency factor)
         max_hours_per_day = 8 * manpower_availability * 0.7
         total_hours_selected = 0
 
+        task_map = {t.get("_task_id_norm"): t for t in task_list if t.get("_task_id_norm")}
+        task_ids = set(task_map.keys())
+
+        indegree = {tid: 0 for tid in task_ids}
+        children = defaultdict(list)
+        missing_dependencies = set()
+
         for task in task_list:
-            needed = task.get("manpower_required", 1)
-            task_hours = task.get("duration_hours", 0)
-            
-            # Check if this task fits within both manpower AND time constraints
-            if needed <= remaining_manpower and total_hours_selected + task_hours <= max_hours_per_day:
+            tid = task.get("_task_id_norm")
+            if not tid:
+                continue
+            valid_deps = []
+            for dep in task.get("_dependencies", []):
+                if dep in task_ids:
+                    valid_deps.append(dep)
+                else:
+                    missing_dependencies.add((tid, dep))
+            task["_valid_dependencies"] = valid_deps
+            indegree[tid] += len(valid_deps)
+            for dep in valid_deps:
+                children[dep].append(tid)
+
+        if missing_dependencies:
+            preview = ", ".join([f"{task}->{dep}" for task, dep in sorted(missing_dependencies)[:4]])
+            alerts.append(
+                f"🔗 Some dependencies were not found in uploaded tasks ({preview}). "
+                "Those dependencies were ignored for ordering."
+            )
+
+        ready = [task_map[tid] for tid, deg in indegree.items() if deg == 0]
+        processed_ids = set()
+
+        while ready:
+            ready.sort(key=lambda t: (t.get("_phase_rank", 3), -t.get("_score", 0.0)))
+            task = ready.pop(0)
+            tid = task.get("_task_id_norm")
+            if not tid or tid in processed_ids:
+                continue
+
+            processed_ids.add(tid)
+            deps = task.get("_valid_dependencies", [])
+            prereq_ready = all(dep in selected_ids for dep in deps)
+
+            needed = int(task.get("manpower_required", 1) or 1)
+            task_hours = float(task.get("duration_hours", 0) or 0)
+
+            if prereq_ready and needed <= remaining_manpower and total_hours_selected + task_hours <= max_hours_per_day:
                 selected.append(task)
+                selected_ids.add(tid)
                 remaining_manpower -= needed
                 total_hours_selected += task_hours
 
+            for child_id in children.get(tid, []):
+                indegree[child_id] -= 1
+                if indegree[child_id] == 0:
+                    ready.append(task_map[child_id])
+
+        if len(processed_ids) < len(task_ids):
+            cyclic_ids = sorted(list(task_ids - processed_ids))
+            alerts.append(
+                f"🔁 Dependency cycle detected among tasks: {', '.join(cyclic_ids[:5])}. "
+                "Cycle tasks were deprioritized."
+            )
+
+            for task in sorted(
+                [task_map[tid] for tid in cyclic_ids],
+                key=lambda t: (t.get("_phase_rank", 3), -t.get("_score", 0.0)),
+            ):
+                needed = int(task.get("manpower_required", 1) or 1)
+                task_hours = float(task.get("duration_hours", 0) or 0)
+                tid = task.get("_task_id_norm")
+                if tid in selected_ids:
+                    continue
+                if needed <= remaining_manpower and total_hours_selected + task_hours <= max_hours_per_day:
+                    selected.append(task)
+                    selected_ids.add(tid)
+                    remaining_manpower -= needed
+                    total_hours_selected += task_hours
+
         # --- Step 4: risk alerts ---
-        alerts: List[str] = []
         high_risk_count = sum(1 for t in selected if t.get("risk_label") == "High")
         if high_risk_count > 0:
             alerts.append(f"{high_risk_count} high-risk task(s) scheduled — monitor closely.")
@@ -215,7 +339,7 @@ class PlannerAgent:
         # Alert if tasks were excluded due to time constraints
         excluded_high_priority = 0
         for task in task_list:
-            if task not in selected and task.get("priority_score", 0) > 0.7:
+            if task.get("_task_id_norm") not in selected_ids and task.get("priority_score", 0) > 0.7:
                 excluded_high_priority += 1
         
         if excluded_high_priority > 0:
@@ -242,8 +366,12 @@ class PlannerAgent:
                 "priority_score": round(t.get("priority_score", 0.5), 2),
                 "weather_sensitive": bool(t.get("weather_sensitive", False)),
                 "dependency": t.get("dependency"),
+                "dependency_ids": t.get("_dependencies", []),
                 "predicted_delay_risk": round(t.get("predicted_delay_risk", 0.0), 3),
                 "risk_label": t.get("risk_label", "Low"),
+                "phase_rank": t.get("_phase_rank", 3),
+                "phase_label": t.get("_phase_label", "structure"),
+                "scheduled_after": t.get("_valid_dependencies", []),
             })
 
         return {

@@ -37,6 +37,8 @@ class FeasibilityResult:
         self._check_total_hours()
         self._check_weather_risk()
         self._check_dependencies()
+        self._check_dependency_order()
+        self._check_phase_order()
         self._check_high_risk_concentration()
         self._check_disruption_factors()
         
@@ -86,18 +88,64 @@ class FeasibilityResult:
     
     def _check_dependencies(self):
         """Check for unmet dependencies and suggest resolutions."""
-        task_ids = {t.get("task_id") for t in self.tasks}
+        task_ids = {str(t.get("task_id")) for t in self.tasks}
         for task in self.tasks:
-            dep = task.get("dependency", "")
-            if dep and dep not in task_ids and dep.lower() not in ("none", "", "nan"):
-                self.warnings.append(
-                    f"🔗 Task '{task.get('task_name')}' depends on '{dep}' which is not in this plan. Consider adding the dependency or adjusting the task."
-                )
-                self.score -= 0.1
+            deps = task.get("dependency_ids") or []
+            if not deps:
+                dep = str(task.get("dependency", "") or "").strip()
+                if dep and dep.lower() not in ("none", "", "nan"):
+                    deps = [dep]
+
+            for dep in deps:
+                dep_norm = str(dep).strip()
+                if dep_norm and dep_norm not in task_ids:
+                    self.warnings.append(
+                        f"🔗 Task '{task.get('task_name')}' depends on '{dep_norm}' which is not in this plan. Consider adding the dependency or adjusting the task."
+                    )
+                    self.score -= 0.1
+
+    def _check_dependency_order(self):
+        """Ensure dependent tasks are not scheduled before prerequisites."""
+        index_by_task_id = {str(t.get("task_id")): i for i, t in enumerate(self.tasks)}
+        for i, task in enumerate(self.tasks):
+            deps = task.get("scheduled_after") or task.get("dependency_ids") or []
+            if not deps:
+                dep = str(task.get("dependency", "") or "").strip()
+                if dep and dep.lower() not in ("none", "", "nan"):
+                    deps = [dep]
+
+            for dep in deps:
+                dep_norm = str(dep).strip()
+                dep_index = index_by_task_id.get(dep_norm)
+                if dep_index is not None and dep_index > i:
+                    self.warnings.append(
+                        f"⛔ Ordering violation: Task '{task.get('task_name')}' is scheduled before prerequisite '{dep_norm}'."
+                    )
+                    self.score -= 0.12
+
+    def _check_phase_order(self):
+        """Validate that phase sequencing is not inverted for dependencies."""
+        task_map = {str(t.get("task_id")): t for t in self.tasks}
+        for task in self.tasks:
+            task_phase = int(task.get("phase_rank", 3) or 3)
+            deps = task.get("scheduled_after") or task.get("dependency_ids") or []
+            for dep in deps:
+                dep_task = task_map.get(str(dep).strip())
+                if not dep_task:
+                    continue
+                dep_phase = int(dep_task.get("phase_rank", 3) or 3)
+                if dep_phase > task_phase:
+                    self.warnings.append(
+                        f"📐 Phase mismatch: '{task.get('task_name')}' (phase {task_phase}) depends on later-phase task '{dep_task.get('task_name')}' (phase {dep_phase})."
+                    )
+                    self.score -= 0.08
     
     def _check_high_risk_concentration(self):
         """Check if too many high-risk tasks are scheduled and suggest alternatives."""
-        high_risk = [t for t in self.tasks if t.get("risk_level") == "High"]
+        high_risk = [
+            t for t in self.tasks
+            if str(t.get("risk_level") or t.get("risk_label") or "").lower() == "high"
+        ]
         if len(high_risk) > len(self.tasks) * 0.3:
             self.warnings.append(
                 f"⚠️ High concentration of risky tasks ({len(high_risk)}/{len(self.tasks)}). Consider rescheduling some high-risk tasks."
