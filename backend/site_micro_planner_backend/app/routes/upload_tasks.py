@@ -19,14 +19,11 @@ async def upload_tasks(
     """Upload tasks for the authenticated planner."""
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=400, detail="Invalid file format. Please upload a CSV file.")
-
     try:
         file_bytes = await file.read()
         df = pd.read_csv(StringIO(file_bytes.decode("utf-8")))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error reading CSV file: {str(e)}")
-
-    # Validate required columns (flexible - supports both old and new format)
     required = ["task_id", "task_name", "zone", "trade", "duration_hours"]
     missing = [c for c in required if c not in df.columns]
     if missing:
@@ -34,17 +31,12 @@ async def upload_tasks(
 
     if df["task_id"].duplicated().any():
         raise HTTPException(status_code=400, detail="Duplicate task_id found in the CSV file.")
-
-    # Clear existing tasks for THIS USER only (not all users)
     db.query(Task).filter(Task.user_id == user_id).delete()
-
     tasks = []
     for _, row in df.iterrows():
-        # Handle weather_sensitive column (could be Yes/No, True/False, 1/0)
         ws = row.get("weather_sensitive", False)
         if isinstance(ws, str):
             ws = ws.strip().lower() in ('yes', 'true', '1')
-
         task = Task(
             user_id=user_id,
             task_id=str(row["task_id"]),
@@ -52,23 +44,20 @@ async def upload_tasks(
             zone=str(row["zone"]),
             trade=str(row["trade"]),
             duration_hours=float(row["duration_hours"]),
-            priority_score=float(row.get("priority_score", 0.5)),
-            weather_sensitive=bool(ws),
-            dependency=str(row.get("dependency", "")),
-            risk_level=str(row.get("risk_level", "Low")),
-            manpower_required=int(row.get("manpower_required", 1)),
+            priority_score=float(row.get("priority_score", 0.5)) if "priority_score" in df.columns else 0.5,
+            weather_sensitive=bool(ws) if "weather_sensitive" in df.columns else False,
+            dependency=str(row.get("dependency", "")) if "dependency" in df.columns else "",
+            risk_level=str(row.get("risk_level", "Low")) if "risk_level" in df.columns else "Low",
+            manpower_required=int(row.get("manpower_required", 1)) if "manpower_required" in df.columns else 1,
         )
         tasks.append(task)
-
     db.add_all(tasks)
     db.commit()
-
     cloud_backup_path = FirebaseStorageService.upload_csv_backup(
         user_id=user_id,
         file_bytes=file_bytes,
         original_filename=file.filename,
     )
-
     return {
         "message": "Tasks uploaded successfully.",
         "total_tasks": len(tasks),

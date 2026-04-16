@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, MapPin, Users, Loader2, Zap, Cloud, Shield, Brain, FileText, CheckCircle } from 'lucide-react';
 import { generatePlan } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 export default function GeneratePlan() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [planName, setPlanName] = useState('');
   const [location, setLocation] = useState('');
   const [manpower, setManpower] = useState('');
@@ -51,10 +53,12 @@ export default function GeneratePlan() {
         toast.success('Plan generated successfully! 🎉');
       }
       
-      // Store the plan result for PlanCards page, including plan_id
-      localStorage.setItem('lastPlan', JSON.stringify(res.data));
-      localStorage.setItem('lastPlanLocation', location.trim());
-      localStorage.setItem('lastPlanId', res.data.plan_id?.toString() || '');
+      // Cache latest plan for this specific user in browser storage.
+      const userPrefix = user?.id ? `user:${user.id}:` : '';
+      localStorage.setItem(`${userPrefix}lastPlan`, JSON.stringify(res.data));
+      localStorage.setItem(`${userPrefix}lastPlanLocation`, location.trim());
+      localStorage.setItem(`${userPrefix}lastPlanId`, res.data.plan_id?.toString() || '');
+
       navigate('/plan-cards');
     } catch (err: any) {
       const errorMessage = err?.response?.data?.detail || 'Plan generation failed';

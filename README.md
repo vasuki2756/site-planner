@@ -1,89 +1,221 @@
-# SitePlanner — AI Construction Micro-Planning
+# SitePlanner: Intelligent Construction Micro-Planning Platform
 
-SitePlanner is a full-stack mini project for construction day planning. It lets planners upload tasks, generate an AI-assisted next-day plan, track risk and feasibility, submit execution feedback, and continuously improve planning quality.
+SitePlanner is an AI-assisted planning platform that helps construction teams create realistic next-day execution plans instead of overloaded task lists.
 
-## Tech Stack
+It combines predictive delay-risk scoring, rule-based feasibility checks, dependency-aware sequencing, and feedback-driven learning into one practical workflow.
+
+## 1. Executive Summary
+
+Construction projects often fail at day-level execution due to:
+
+- unresolved task dependencies,
+- zone conflicts,
+- weather uncertainty,
+- manpower limits,
+- and over-commitment in daily planning.
+
+SitePlanner solves this by converting raw task registers into a next-day plan that is both prioritized and feasible.
+
+## 2. Business Objective
+
+The project objective is to improve day-to-day execution reliability by giving site managers a decision-ready plan that answers:
+
+- What should be executed tomorrow?
+- What is risky and why?
+- Which tasks should be deferred?
+- Is the overall plan feasible before release?
+
+## 3. Who Should Use This
+
+- Project Managers
+- Site Engineers
+- Planning Engineers
+- Construction Operations Teams
+- Academic evaluators reviewing AI in construction scheduling
+
+## 4. Problem Statement
+
+Most planning systems focus on milestones or static priorities. They do not consistently enforce day-level feasibility under real constraints.
+
+This creates business impact:
+
+- low labor productivity,
+- frequent resequencing,
+- increased delay risk,
+- and poor daily predictability.
+
+## 5. Solution Overview
+
+SitePlanner delivers an end-to-end planning cycle:
+
+1. Upload tasks via CSV.
+2. Validate and normalize task records.
+3. Predict per-task delay risk using ML (with safe fallback heuristic).
+4. Rank tasks with adaptive weighting.
+5. Schedule tasks by dependency, zone occupancy, and manpower/time-slot limits.
+6. Compute feasibility score and warnings.
+7. Persist plan, alerts, and PM summary.
+8. Learn from execution feedback and adjust weights over time.
+
+## 6. Core Features
+
+- Secure user authentication (JWT + Firebase sync).
+- CSV-based task ingestion with required-column validation.
+- Delay-risk scoring (model + fallback mode).
+- Dependency-aware scheduling.
+- Zone conflict prevention.
+- Manpower and day-window fit checks.
+- Feasibility scoring and threshold-based plan acceptance.
+- Disruption-factor hints and manager summary text.
+- Feedback loop for adaptive reinforcement-style weight updates.
+- Dashboard analytics (tasks, plans, outcomes, RL weight trends).
+
+## 7. Tools and Technologies Used
 
 ### Frontend
-- React + TypeScript + Vite
+
+- React 19
+- TypeScript
+- Vite
 - Tailwind CSS
 - Axios
-- Firebase Web SDK (Authentication)
+- React Router
+- Recharts (charts/analytics)
+- Framer Motion (UI motion)
+- Firebase Web SDK (authentication)
 
 ### Backend
-- FastAPI
-- SQLAlchemy
-- PostgreSQL (Neon)
-- Firebase Admin (token verification)
-- scikit-learn (delay risk model)
-- Hugging Face Transformers (`distilgpt2`) for PM summaries and disruption hints
 
-## Core Features
+- FastAPI (REST APIs)
+- SQLAlchemy (ORM)
+- PostgreSQL / Neon (primary database)
+- Pydantic (schema validation)
+- Uvicorn (ASGI runtime)
+- Pandas (CSV parsing)
+- scikit-learn + joblib (risk model inference)
+- Transformers pipeline with distilgpt2 (summary/disruption assistance)
+- Firebase Admin SDK (token verification and storage backup)
+- python-jose + bcrypt/passlib (security)
 
-- CSV upload and validation for construction tasks
-- AI plan generation using priority, risk, weather, manpower, and RL weights
-- Feasibility scoring with strict threshold checks before save
-- Dependency-aware task tracking (delayed/cancelled upstream impact)
-- Rich delay reason capture including custom "Other" text
-- Reinforcement-learning feedback loop to adapt planning behavior
+### Infrastructure and Developer Tools
 
-## Project Structure
+- Python virtual environments
+- npm for frontend package management
+- Git/GitHub for version control and collaboration
 
-```text
-mini-project/
-├── README.md
-├── FIREBASE_SETUP.md
-└── backend/
-    ├── site_micro_planing_frontend/
-    │   ├── src/
-    │   ├── package.json
-    │   └── .env
-    └── site_micro_planner_backend/
-        ├── app/
-        ├── sample_csv_uploads/
-        ├── requirements.txt
-        ├── firebase-key.json   (you add this locally)
-        └── .env
-```
+## 8. Techniques and Methods Implemented
 
-## Prerequisites
+The project uses multiple complementary techniques:
+
+1. Supervised risk prediction:
+Uses a trained model to estimate delay probability per task.
+
+2. Heuristic fallback strategy:
+If the model is unavailable, heuristic scoring keeps the system operational.
+
+3. Constraint-based scheduling:
+Respects dependency order, manpower availability, and zone occupancy.
+
+4. Time-slot planning:
+Allocates work within an effective day window using slot-level capacity checks.
+
+5. Feasibility scoring model:
+Computes warnings and a score to decide if a plan can be safely released.
+
+6. Adaptive feedback learning:
+Updates global planning weights based on completed, delayed, and cancelled outcomes.
+
+7. Risk communication:
+Generates actionable alerts and PM-facing summaries.
+
+## 9. High-Level Architecture
+
+1. Frontend UI:
+Login, upload, plan generation, analytics, and feedback.
+
+2. API Layer:
+Auth endpoints + planning/feedback routes in FastAPI.
+
+3. Planning Engine:
+Risk scoring, ranking, dependency graph handling, scheduling, feasibility checks.
+
+4. Data Layer:
+Tasks, plans, feedback, users, and RL weight history in PostgreSQL.
+
+5. Cloud Services:
+Firebase for auth validation and CSV backup.
+
+## 10. Data Input Format
+
+Required CSV columns:
+
+- task_id
+- task_name
+- zone
+- trade
+- duration_hours
+
+Optional columns:
+
+- priority_score
+- weather_sensitive
+- dependency
+- risk_level
+- manpower_required
+
+Sample files are available in backend/site_micro_planner_backend/sample_csv_uploads.
+
+## 11. API Surface (Business-Critical Endpoints)
+
+Authentication:
+
+- POST /api/auth/register
+- POST /api/auth/login
+- POST /api/auth/firebase-sync
+- GET /api/auth/me
+
+Planning:
+
+- POST /api/upload-tasks/
+- GET /api/tasks/
+- POST /api/generate-plan/
+- GET /api/plans/
+
+Feedback and analytics:
+
+- POST /api/submit-feedback/
+- GET /api/feedback-history/
+- GET /api/dashboard-stats
+- GET /api/rl-weights
+- GET /api/rl-weight-history/
+
+## 12. Setup and Run
+
+### Prerequisites
 
 - Python 3.10+
 - Node.js 18+
 - npm
-- Firebase project (Auth enabled)
-- Neon PostgreSQL database (recommended)
+- Firebase project with Email/Password auth enabled
+- PostgreSQL or Neon connection string
 
-## Fresh Clone Setup (Recommended Order)
+### Backend Environment
 
-### 1) Clone and enter the repository
-
-```bash
-git clone <your-repo-url>
-cd mini-project
-```
-
-### 2) Configure backend environment
-
-Create file: `backend/site_micro_planner_backend/.env`
+Create backend/site_micro_planner_backend/.env:
 
 ```env
 WEATHERAPI_KEY=your_weatherapi_key
 HUGGINGFACE_API_KEY=your_huggingface_token
 GOOGLE_APPLICATION_CREDENTIALS=./firebase-key.json
-DATABASE_URL=postgresql://<user>:<password>@<host>/<db>?sslmode=require&channel_binding=require
+DATABASE_URL=postgresql://user:password@host/db?sslmode=require&channel_binding=require
 FIREBASE_STORAGE_BUCKET=your_project.appspot.com
 ```
 
-Then place your Firebase service account file at:
+Place firebase-key.json in backend/site_micro_planner_backend.
 
-`backend/site_micro_planner_backend/firebase-key.json`
+### Frontend Environment
 
-For Firebase setup details, see `FIREBASE_SETUP.md`.
-
-### 3) Configure frontend environment
-
-Create file: `backend/site_micro_planing_frontend/.env`
+Create backend/site_micro_planing_frontend/.env:
 
 ```env
 VITE_FIREBASE_API_KEY=your_firebase_api_key
@@ -95,131 +227,103 @@ VITE_FIREBASE_APP_ID=your_app_id
 VITE_API_URL=http://localhost:8000/api
 ```
 
-### 4) Install backend dependencies
-
-Windows (PowerShell):
-
-```powershell
-cd backend/site_micro_planner_backend
-python -m venv venv
-venv\Scripts\Activate
-pip install -r requirements.txt
-```
-
-macOS/Linux:
+### Installation
 
 ```bash
+# backend
 cd backend/site_micro_planner_backend
 python -m venv venv
-source venv/bin/activate
+venv\Scripts\activate   # Windows
 pip install -r requirements.txt
-```
 
-### 5) Install frontend dependencies
-
-```bash
-cd backend/site_micro_planing_frontend
+# frontend
+cd ../site_micro_planing_frontend
 npm install
 ```
 
-## Run the Application
-
-### Terminal 1 — Start backend
+### Run
 
 ```bash
+# terminal 1
 cd backend/site_micro_planner_backend
 uvicorn app.main:app --reload
-```
 
-Backend URL: http://127.0.0.1:8000
-
-### Terminal 2 — Start frontend
-
-```bash
+# terminal 2
 cd backend/site_micro_planing_frontend
 npm run dev
 ```
 
-Frontend URL: http://localhost:5173
+## 13. Typical User Workflow
 
-## Verify It Works After Pull
+1. Register or log in.
+2. Upload task CSV.
+3. Enter location and manpower.
+4. Generate plan.
+5. Review selected tasks, warnings, and feasibility score.
+6. Execute at site.
+7. Submit task outcome feedback.
+8. Monitor analytics and weight evolution.
 
-1. Open the frontend and register/login
-2. Upload a sample CSV from `backend/site_micro_planner_backend/sample_csv_uploads/`
-3. Generate a plan with location + manpower
-4. Confirm plan cards, feasibility score, and alerts are visible
-5. Submit delayed/cancelled feedback and check dashboard updates
+## 14. Expected Business Outcomes
 
-## CSV Format
+- More realistic daily commitments.
+- Fewer preventable execution conflicts.
+- Better manpower utilization visibility.
+- Faster manager decision-making with warnings and summaries.
+- Continuous planning quality improvement from feedback cycles.
 
-Required columns:
+## 15. Security and Governance
 
-- `task_id`
-- `task_name`
-- `zone`
-- `trade`
-- `duration_hours`
+- JWT-based protected APIs.
+- User-isolated task/plan/feedback records in core routes.
+- Firebase token verification support.
+- Secrets managed through environment variables.
+- Local secret files excluded via gitignore.
 
-Optional columns:
+## 16. Limitations
 
-- `priority_score`
-- `weather_sensitive`
-- `dependency`
-- `risk_level`
-- `manpower_required`
+- Quality depends on uploaded task data accuracy.
+- Distilgpt2 summaries are assistive, not final authority.
+- Prototype behavior should be validated on larger real-world programs.
+- Weather and disruption signals are probabilistic, not deterministic.
 
-## Useful API Endpoints
+## 17. Roadmap
 
-Auth:
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `POST /api/auth/firebase-sync`
-- `GET /api/auth/me`
+- Multi-crew optimization and equipment calendar coupling.
+- BIM-linked zone semantics.
+- Stronger explainability for risk scores.
+- Team-level collaboration and approval workflows.
+- Enterprise reporting exports.
 
-Planning:
-- `POST /api/upload-tasks/`
-- `GET /api/tasks/`
-- `POST /api/generate-plan/`
-- `GET /api/plans/`
+## 18. Repository Structure
 
-Feedback/analytics:
-- `POST /api/submit-feedback/`
-- `GET /api/feedback-history/`
-- `GET /api/dashboard-stats`
-- `GET /api/rl-weights`
-- `GET /api/rl-weight-history/`
+```text
+mini-project/
+├── README.md
+├── FIREBASE_SETUP.md
+├── conference_paper.tex
+└── backend/
+    ├── site_micro_planing_frontend/
+    │   ├── src/
+    │   ├── public/
+    │   └── package.json
+    └── site_micro_planner_backend/
+        ├── app/
+        │   ├── routes/
+        │   ├── services/
+        │   ├── models/
+        │   └── agents/
+        ├── sample_csv_uploads/
+        └── requirements.txt
+```
 
-## Troubleshooting
+## 19. For University and Industry Reviewers
 
-### 1) 401 Unauthorized
-- Re-login in frontend
-- Confirm `VITE_API_URL=http://localhost:8000/api`
-- Confirm backend is running
+If you are evaluating this project for adoption, focus on:
 
-### 2) Risk model not found
-- Ensure this file exists:
-  - `backend/site_micro_planner_backend/app/models/models/risk_model.pkl`
-- Restart backend after pulling latest changes
+- feasibility score quality,
+- consistency of conflict prevention,
+- practical value of warnings,
+- and measurable improvement after feedback loops.
 
-### 3) Plan save rejected
-- Feasibility threshold is enforced
-- Increase manpower or reduce/adjust heavy tasks in CSV
-
-### 4) Firebase auth errors
-- Check frontend Firebase env vars
-- Check backend `firebase-key.json` and `GOOGLE_APPLICATION_CREDENTIALS`
-- Ensure Email/Password sign-in is enabled in Firebase Auth
-
-### 5) Neon unreachable from current network
-- Backend can fall back to local SQLite in some environments
-- Prefer Neon for consistent shared data across machines
-
-## Git Safety Before Push
-
-- Never commit `.env` files
-- Never commit `firebase-key.json`
-- This repository includes a root `.gitignore` to exclude secrets and local build artifacts
-
-
----
-If you clone this project and follow the setup above, you should be able to run it end-to-end locally.
+This project is intentionally designed to be both deployable for small teams and extendable for enterprise-scale planning.

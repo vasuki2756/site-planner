@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models.rl_weights import RLWeights, RLWeightHistory
 
+GLOBAL_RL_SCOPE_USER_ID = 0
+
 
 REASON_WEIGHT_MAP = {
     "manpower": "manpower_penalty",
@@ -24,10 +26,14 @@ REASON_WEIGHT_MAP = {
 
 
 def get_rl_weights(user_id: int) -> Dict[str, float]:
-    """Retrieve RL weights from the database for a specific user."""
+    """Retrieve globally shared RL weights (same values for all users)."""
+    _ = user_id
     db = SessionLocal()
     try:
-        weights = db.query(RLWeights).filter(RLWeights.user_id == user_id).first()
+        weights = db.query(RLWeights).filter(RLWeights.user_id == GLOBAL_RL_SCOPE_USER_ID).first()
+        if not weights:
+            # Backward compatibility: adopt latest existing weights row after switching to global mode.
+            weights = db.query(RLWeights).order_by(RLWeights.updated_at.desc(), RLWeights.id.desc()).first()
         if weights:
             return {
                 "general_weight": weights.general_weight or 0.0,
@@ -41,10 +47,11 @@ def get_rl_weights(user_id: int) -> Dict[str, float]:
 
 
 def get_rl_weight_history(user_id: int) -> List[Dict]:
-    """Retrieve RL weight history for analytics for a specific user."""
+    """Retrieve globally shared RL weight history for analytics."""
+    _ = user_id
     db = SessionLocal()
     try:
-        rows = db.query(RLWeightHistory).filter(RLWeightHistory.user_id == user_id).order_by(RLWeightHistory.epoch.asc()).all()
+        rows = db.query(RLWeightHistory).filter(RLWeightHistory.user_id == GLOBAL_RL_SCOPE_USER_ID).order_by(RLWeightHistory.epoch.asc()).all()
         return [
             {
                 "epoch": r.epoch,
@@ -60,16 +67,17 @@ def get_rl_weight_history(user_id: int) -> List[Dict]:
 
 
 def _save_weight_snapshot(user_id: int):
-    """Save a snapshot of current weights to history for a specific user."""
-    weights = get_rl_weights(user_id)
+    """Save a snapshot of globally shared weights to history."""
+    _ = user_id
+    weights = get_rl_weights(GLOBAL_RL_SCOPE_USER_ID)
     db = SessionLocal()
     try:
-        # Get next epoch number for this user
-        max_epoch = db.query(RLWeightHistory).filter(RLWeightHistory.user_id == user_id).count()
+        # Get next epoch number for the global RL scope
+        max_epoch = db.query(RLWeightHistory).filter(RLWeightHistory.user_id == GLOBAL_RL_SCOPE_USER_ID).count()
         epoch = max_epoch + 1
         
         history = RLWeightHistory(
-            user_id=user_id,
+            user_id=GLOBAL_RL_SCOPE_USER_ID,
             epoch=epoch,
             general_weight=weights.get("general_weight", 0.0),
             manpower_penalty=weights.get("manpower_penalty", 0.0),
@@ -83,15 +91,17 @@ def _save_weight_snapshot(user_id: int):
 
 
 def _get_or_create_weights(db: Session, user_id: int) -> RLWeights:
-    """Get or create RL weights for a user."""
-    weights = db.query(RLWeights).filter(RLWeights.user_id == user_id).first()
+    """Get or create globally shared RL weights."""
+    _ = user_id
+    weights = db.query(RLWeights).filter(RLWeights.user_id == GLOBAL_RL_SCOPE_USER_ID).first()
     if not weights:
+        seed = db.query(RLWeights).order_by(RLWeights.updated_at.desc(), RLWeights.id.desc()).first()
         weights = RLWeights(
-            user_id=user_id,
-            general_weight=0.0,
-            weather_penalty=0.0,
-            manpower_penalty=0.0,
-            risk_weight=0.0,
+            user_id=GLOBAL_RL_SCOPE_USER_ID,
+            general_weight=(seed.general_weight if seed else 0.0) or 0.0,
+            weather_penalty=(seed.weather_penalty if seed else 0.0) or 0.0,
+            manpower_penalty=(seed.manpower_penalty if seed else 0.0) or 0.0,
+            risk_weight=(seed.risk_weight if seed else 0.0) or 0.0,
         )
         db.add(weights)
         db.commit()
@@ -100,7 +110,7 @@ def _get_or_create_weights(db: Session, user_id: int) -> RLWeights:
 
 
 def update_rl_weight(user_id: int, weight_name: str, reward: float, alpha: float = 0.1):
-    """Update a specific RL weight based on the reward for a specific user."""
+    """Update a specific globally shared RL weight based on reward."""
     db = SessionLocal()
     try:
         weights = _get_or_create_weights(db, user_id)
@@ -119,7 +129,7 @@ def update_rl_weight(user_id: int, weight_name: str, reward: float, alpha: float
 
 
 def update_weights_based_on_reason(user_id: int, reason: str):
-    """Update specific penalties based on the reason for a specific user."""
+    """Update globally shared penalties based on the reason."""
     if reason.lower().startswith("other:"):
         update_rl_weight(user_id, "risk_weight", reward=-0.5)
         return
@@ -130,7 +140,7 @@ def update_weights_based_on_reason(user_id: int, reason: str):
 
 
 def feedback_loop(user_id: int, task_status: str, reason: Optional[str] = None) -> Dict[str, float]:
-    """Feedback loop to update RL weights based on task status and reason for a specific user."""
+    """Update globally shared RL weights based on task status and reason."""
     if task_status == "completed":
         reward = 1
     elif task_status == "delayed":
@@ -139,16 +149,11 @@ def feedback_loop(user_id: int, task_status: str, reason: Optional[str] = None) 
         reward = -1
     else:
         raise ValueError("Invalid task status")
-
-    # Update the general RL weight for this user
     update_rl_weight(user_id, "general_weight", reward)
 
-    # Update specific penalties if a reason is provided
     if reason:
         update_weights_based_on_reason(user_id, reason)
 
-    # Save snapshot of weights after update
     _save_weight_snapshot(user_id)
 
-    # Return the updated weights for this user
-    return get_rl_weights(user_id)
+    return get_rl_weights(GLOBAL_RL_SCOPE_USER_ID)

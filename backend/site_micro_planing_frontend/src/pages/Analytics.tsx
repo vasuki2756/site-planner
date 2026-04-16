@@ -5,6 +5,7 @@ import {
   BarChart, Bar, PieChart, Pie, Cell,
 } from 'recharts';
 import { getRLWeights, getFeedbackHistory, getRLWeightHistory } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { TrendingUp, TrendingDown, Minus, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -25,10 +26,15 @@ interface FeedbackRecord {
 }
 
 export default function Analytics() {
+  const { user } = useAuth();
   const [weights, setWeights] = useState<Record<string, number>>({});
   const [weightHistory, setWeightHistory] = useState<WeightHistoryPoint[]>([]);
   const [feedbacks, setFeedbacks] = useState<FeedbackRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // RL weights are global/shared across all users.
+  const globalRlCacheKey = 'global:analytics:rl';
+  const userFeedbackCacheKey = user?.id ? `user:${user.id}:analytics:feedback` : 'analytics:feedback';
 
   const fetchAll = () => {
     setLoading(true);
@@ -40,11 +46,31 @@ export default function Analytics() {
       setWeights(w);
       setWeightHistory(wh);
       setFeedbacks(fb);
+      localStorage.setItem(globalRlCacheKey, JSON.stringify({ weights: w, weightHistory: wh }));
+      localStorage.setItem(userFeedbackCacheKey, JSON.stringify({ feedbacks: fb }));
       setLoading(false);
     });
   };
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => {
+    try {
+      const cachedRl = localStorage.getItem(globalRlCacheKey);
+      if (cachedRl) {
+        const parsedRl = JSON.parse(cachedRl);
+        setWeights(parsedRl.weights || {});
+        setWeightHistory(parsedRl.weightHistory || []);
+      }
+
+      const cachedFeedback = localStorage.getItem(userFeedbackCacheKey);
+      if (cachedFeedback) {
+        const parsedFeedback = JSON.parse(cachedFeedback);
+        setFeedbacks(parsedFeedback.feedbacks || []);
+      }
+    } catch {
+      // Ignore cache parsing issues and fetch from API.
+    }
+    fetchAll();
+  }, [globalRlCacheKey, userFeedbackCacheKey]);
 
   // Derive outcome counts from real feedback
   const completed = feedbacks.filter((f) => f.task_status === 'completed').length;
@@ -83,7 +109,7 @@ export default function Analytics() {
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             <span>📈</span> Analytics
           </h1>
-          <p className="text-sm text-gray-500 mt-1">RL model insights, delay patterns, and performance metrics — all from real feedback data.</p>
+          <p className="text-sm text-gray-500 mt-1">Global RL model insights (shared for all users), delay patterns, and performance metrics.</p>
         </div>
         <button onClick={() => { fetchAll(); toast.success('Refreshed'); }} className="p-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 transition-all">
           <RefreshCw className="w-4 h-4 text-gray-500" />

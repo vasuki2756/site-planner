@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { MessageSquarePlus, CheckCircle2, XCircle, Clock, Loader2, ListChecks } from 'lucide-react';
 import { submitFeedback } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 interface PlanTask {
@@ -12,7 +13,9 @@ interface PlanTask {
 }
 
 export default function SubmitFeedback() {
+  const { user } = useAuth();
   const [planTasks, setPlanTasks] = useState<PlanTask[]>([]);
+  const [planId, setPlanId] = useState<number | null>(null);
   const [form, setForm] = useState({
     task_id: '',
     task_status: 'completed',
@@ -24,15 +27,25 @@ export default function SubmitFeedback() {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem('lastPlan');
+      const userPrefix = user?.id ? `user:${user.id}:` : '';
+      const raw = userPrefix
+        ? localStorage.getItem(`${userPrefix}lastPlan`)
+        : localStorage.getItem('lastPlan');
+      const storedPlanId = userPrefix
+        ? localStorage.getItem(`${userPrefix}lastPlanId`)
+        : localStorage.getItem('lastPlanId');
+      if (storedPlanId) {
+        setPlanId(parseInt(storedPlanId, 10));
+      }
       if (raw) {
-        const plan = JSON.parse(raw);
+        const data = JSON.parse(raw);
+        const plan = data?.plan ?? data;
         if (Array.isArray(plan?.selected_tasks)) {
           setPlanTasks(plan.selected_tasks);
         }
       }
     } catch { /* ignore */ }
-  }, []);
+  }, [user?.id]);
 
   const statusOptions = [
     { value: 'completed', label: 'Completed', icon: CheckCircle2, color: '#10b981', bg: '#f0fdf4', emoji: '✅', reward: '+1.0' },
@@ -85,7 +98,7 @@ export default function SubmitFeedback() {
 
     setStatus('submitting');
     try {
-      const res = await submitFeedback({ ...form, reason: payloadReason });
+      const res = await submitFeedback({ ...form, reason: payloadReason, plan_id: planId || undefined });
       const weights = res.data?.updated_weights;
       const weightStr = weights
         ? Object.entries(weights).map(([k, v]) => `${k}: ${(v as number).toFixed(3)}`).join(' | ')

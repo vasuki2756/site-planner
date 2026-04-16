@@ -1,0 +1,9 @@
+task_id,task_name,zone,trade,duration_hours
+T001,Site cleaning and setup,Zone-A,General,3
+T002,Mark foundation layout,Zone-A,Survey,2
+T003,Excavate footing trenches,Zone-A,Civil,5
+T004,Rebar fixing for footing,Zone-A,Steel,4
+T005,Footing concrete pour,Zone-A,Civil,4
+T006,Column starter bars,Zone-A,Steel,3
+T007,Masonry first lift,Zone-B,Masonry,4
+T008,Electrical conduit rough-in,Zone-B,Electrical,3

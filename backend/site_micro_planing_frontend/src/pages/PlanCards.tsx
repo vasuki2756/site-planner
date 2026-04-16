@@ -16,9 +16,10 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
-  Gauge,
+  Clock3,
 } from 'lucide-react';
-import { submitFeedback } from '../services/api';
+import { getPlanDetail, getPlans, submitFeedback } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 interface PlanTask {
@@ -30,14 +31,12 @@ interface PlanTask {
   priority_score: number;
   weather_sensitive: boolean;
   dependency?: string;
+  dependency_ids?: string[];
+  scheduled_after?: string[];
   predicted_delay_risk?: number;
   risk_label?: string;
-}
-
-interface Feasibility {
-  is_feasible: boolean;
-  feasibility_score: number;
-  warnings: string[];
+  scheduled_start_hour?: number;
+  scheduled_end_hour?: number;
 }
 
 type TaskStatus = 'pending' | 'completed' | 'delayed' | 'cancelled';
@@ -60,35 +59,71 @@ const statusConfig: Record<string, { color: string; bg: string; border: string; 
 };
 
 export default function PlanCards() {
+  const { user, loading: authLoading } = useAuth();
   const [tasks, setTasks] = useState<PlanTask[]>([]);
   const [summary, setSummary] = useState<string>('');
   const [alerts, setAlerts] = useState<string[]>([]);
-  const [feasibility, setFeasibility] = useState<Feasibility | null>(null);
   const [planId, setPlanId] = useState<number | null>(null);
   const [taskStatuses, setTaskStatuses] = useState<Record<string, TaskStatus>>({});
   const [expandedCard, setExpandedCard] = useState<string | null>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [issueReasonByTask, setIssueReasonByTask] = useState<Record<string, string>>({});
   const [issueOtherByTask, setIssueOtherByTask] = useState<Record<string, string>>({});
+  const [loadingPlan, setLoadingPlan] = useState(true);
+
+  const userPrefix = user?.id ? `user:${user.id}:` : '';
+  const statusStorageKey = planId ? `${userPrefix}taskStatuses:${planId}` : `${userPrefix}taskStatuses`;
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('lastPlan');
-      const storedPlanId = localStorage.getItem('lastPlanId');
-      
-      if (storedPlanId) {
-        setPlanId(parseInt(storedPlanId));
-      }
-      
-      if (stored) {
-        const data = JSON.parse(stored);
-        const plan = data.plan ?? data;
-        
-        // Load feasibility data
-        if (data.feasibility) {
-          setFeasibility(data.feasibility);
+    if (authLoading) return;
+
+    let cancelled = false;
+
+    const loadLatestPlan = async () => {
+      setLoadingPlan(true);
+      try {
+        const listRes = await getPlans();
+        const plans = listRes?.data?.plans || [];
+
+        if (plans.length > 0) {
+          const latestPlanId = plans[0].id as number;
+          const detailRes = await getPlanDetail(latestPlanId);
+          const detail = detailRes.data;
+          if (cancelled) return;
+
+          setPlanId(detail.id);
+          setTasks(Array.isArray(detail.selected_tasks) ? detail.selected_tasks : []);
+          setSummary(detail.pm_summary || '');
+          setAlerts(Array.isArray(detail.risk_alerts) ? detail.risk_alerts : []);
+          const cachedPayload = {
+            plan_id: detail.id,
+            plan: {
+              selected_tasks: detail.selected_tasks,
+              pm_summary: detail.pm_summary,
+              risk_alerts: detail.risk_alerts,
+            },
+          };
+          localStorage.setItem(`${userPrefix}lastPlan`, JSON.stringify(cachedPayload));
+          localStorage.setItem(`${userPrefix}lastPlanId`, String(detail.id));
+          if (detail.location) {
+            localStorage.setItem(`${userPrefix}lastPlanLocation`, detail.location);
+          }
+          return;
         }
 
+        const stored = userPrefix
+          ? localStorage.getItem(`${userPrefix}lastPlan`)
+          : localStorage.getItem('lastPlan');
+        const storedPlanId = userPrefix
+          ? localStorage.getItem(`${userPrefix}lastPlanId`)
+          : localStorage.getItem('lastPlanId');
+        if (storedPlanId) {
+          setPlanId(parseInt(storedPlanId, 10));
+        }
+        if (!stored) return;
+
+        const data = JSON.parse(stored);
+        const plan = data.plan ?? data;
         if (typeof plan === 'string') {
           const jsonMatch = plan.match(/\{[\s\S]*\}/);
           if (jsonMatch) {
@@ -102,15 +137,33 @@ export default function PlanCards() {
           setSummary(plan.pm_summary || '');
           setAlerts(plan.risk_alerts || []);
         }
+      } catch {
+        // Keep empty state if backend/cache is unavailable.
+      } finally {
+        if (!cancelled) setLoadingPlan(false);
       }
+    };
 
-      // Restore saved statuses
-      const savedStatuses = localStorage.getItem('taskStatuses');
-      if (savedStatuses) setTaskStatuses(JSON.parse(savedStatuses));
+    loadLatestPlan();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, userPrefix]);
+
+  useEffect(() => {
+    try {
+      const savedStatuses = userPrefix
+        ? localStorage.getItem(statusStorageKey)
+        : (localStorage.getItem(statusStorageKey) || localStorage.getItem('taskStatuses'));
+      if (savedStatuses) {
+        setTaskStatuses(JSON.parse(savedStatuses));
+      } else {
+        setTaskStatuses({});
+      }
     } catch {
-      // No valid plan data
+      setTaskStatuses({});
     }
-  }, []);
+  }, [statusStorageKey]);
 
   const handleFeedback = async (taskId: string, status: 'completed' | 'delayed' | 'cancelled', reason?: string) => {
     const normalizedReason = (reason || '').trim();
@@ -138,7 +191,10 @@ export default function PlanCards() {
       });
       const newStatuses = { ...taskStatuses, [taskId]: status as TaskStatus };
       setTaskStatuses(newStatuses);
-      localStorage.setItem('taskStatuses', JSON.stringify(newStatuses));
+      localStorage.setItem(statusStorageKey, JSON.stringify(newStatuses));
+      if (!userPrefix) {
+        localStorage.setItem('taskStatuses', JSON.stringify(newStatuses));
+      }
       setIssueReasonByTask((prev) => ({ ...prev, [taskId]: '' }));
       setIssueOtherByTask((prev) => ({ ...prev, [taskId]: '' }));
       setExpandedCard(null);
@@ -154,6 +210,60 @@ export default function PlanCards() {
   const delayedCount = Object.values(taskStatuses).filter((s) => s === 'delayed').length;
   const cancelledCount = Object.values(taskStatuses).filter((s) => s === 'cancelled').length;
   const pendingCount = tasks.length - completedCount - delayedCount - cancelledCount;
+  const tasksForDisplay = [...tasks].sort(
+    (a, b) => (a.scheduled_start_hour ?? Number.MAX_SAFE_INTEGER) - (b.scheduled_start_hour ?? Number.MAX_SAFE_INTEGER)
+  );
+
+  const ganttTasks = tasksForDisplay
+    .filter(
+      (task) =>
+        typeof task.scheduled_start_hour === 'number' &&
+        typeof task.scheduled_end_hour === 'number' &&
+        (task.scheduled_end_hour as number) > (task.scheduled_start_hour as number)
+    )
+    .map((task) => ({
+      ...task,
+      scheduled_start_hour: task.scheduled_start_hour as number,
+      scheduled_end_hour: task.scheduled_end_hour as number,
+    }));
+
+  const ganttMaxHour = Math.max(
+    8,
+    ...ganttTasks.map((task) => Math.ceil(task.scheduled_end_hour))
+  );
+
+  const ganttTickStep = ganttMaxHour > 12 ? 2 : 1;
+  const ganttTicks = Array.from(
+    { length: Math.floor(ganttMaxHour / ganttTickStep) + 1 },
+    (_, idx) => idx * ganttTickStep
+  );
+
+  const taskBarColor = (status: TaskStatus) => {
+    if (status === 'completed') return '#10b981';
+    if (status === 'delayed') return '#f59e0b';
+    if (status === 'cancelled') return '#ef4444';
+    return '#3b82f6';
+  };
+
+  const formatPlanHour = (value?: number) => {
+    if (typeof value !== 'number' || Number.isNaN(value)) return '-';
+    return `${value.toFixed(1)}h`;
+  };
+
+  const formatDependencyText = (task: PlanTask) => {
+    const deps = [
+      ...(Array.isArray(task.dependency_ids) ? task.dependency_ids : []),
+      ...(Array.isArray(task.scheduled_after) ? task.scheduled_after : []),
+    ]
+      .map((dep) => String(dep).trim())
+      .filter((dep) => dep.length > 0);
+
+    if (deps.length > 0) {
+      return deps[0] === task.dependency ? deps.join(', ') : deps.join(', ');
+    }
+
+    return task.dependency?.trim() || '';
+  };
 
   const dependencyImpactByTask: Record<string, DependencyImpact> = tasks.reduce((acc, task) => {
     const dep = (task.dependency || '').trim();
@@ -167,6 +277,16 @@ export default function PlanCards() {
     }
     return acc;
   }, {} as Record<string, DependencyImpact>);
+
+  if (loadingPlan) {
+    return (
+      <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center">
+        <Loader2 className="w-10 h-10 text-gray-300 animate-spin mx-auto mb-4" />
+        <h3 className="text-lg font-semibold text-gray-700 mb-1">Loading your plans</h3>
+        <p className="text-sm text-gray-400">Fetching latest saved plan for your account...</p>
+      </div>
+    );
+  }
 
   if (tasks.length === 0) {
     return (
@@ -248,48 +368,6 @@ export default function PlanCards() {
         </motion.div>
       )}
 
-      {/* Feasibility Score */}
-      {feasibility && (
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={`mb-6 p-4 rounded-2xl border ${
-            feasibility.is_feasible 
-              ? 'bg-emerald-50 border-emerald-200' 
-              : 'bg-red-50 border-red-200'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-3">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${
-              feasibility.is_feasible ? 'text-emerald-800' : 'text-red-800'
-            }`}>
-              <Gauge className="w-4 h-4" /> Plan Feasibility
-            </h3>
-            <div className={`px-3 py-1 rounded-full text-xs font-bold ${
-              feasibility.feasibility_score >= 0.8 
-                ? 'bg-emerald-500 text-white'
-                : feasibility.feasibility_score >= 0.5
-                ? 'bg-amber-400 text-white'
-                : 'bg-red-500 text-white'
-            }`}>
-              {Math.round(feasibility.feasibility_score * 100)}%
-            </div>
-          </div>
-          {feasibility.warnings && feasibility.warnings.length > 0 && (
-            <ul className="space-y-1">
-              {feasibility.warnings.map((w, i) => (
-                <li key={i} className={`text-xs ${feasibility.is_feasible ? 'text-emerald-700' : 'text-red-700'}`}>
-                  {w}
-                </li>
-              ))}
-            </ul>
-          )}
-          {feasibility.is_feasible && feasibility.warnings?.length === 0 && (
-            <p className="text-xs text-emerald-700">✅ Plan is fully feasible with no issues detected.</p>
-          )}
-        </motion.div>
-      )}
-
       {/* PM Summary */}
       {summary && (
         <motion.div
@@ -302,9 +380,97 @@ export default function PlanCards() {
         </motion.div>
       )}
 
+      {/* Gantt Visualization */}
+      {ganttTasks.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15 }}
+          className="mb-6 p-4 rounded-2xl bg-white border border-gray-100"
+        >
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h3 className="text-sm font-semibold text-gray-800">Gantt Timeline (Generated Plan)</h3>
+            <p className="text-[11px] text-gray-400">Hour scale based on scheduled task windows</p>
+          </div>
+
+          <div className="overflow-x-auto pb-2">
+            <div className="min-w-[680px]">
+              <div className="grid grid-cols-[180px_1fr] gap-3 mb-2">
+                <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Task / Zone</div>
+                <div className="relative h-5">
+                  {ganttTicks.map((tick) => (
+                    <div
+                      key={`tick-label-${tick}`}
+                      className="absolute -translate-x-1/2 text-[10px] text-gray-400"
+                      style={{ left: `${(tick / ganttMaxHour) * 100}%` }}
+                    >
+                      {tick}h
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {ganttTasks.map((task) => {
+                  const leftPct = (task.scheduled_start_hour / ganttMaxHour) * 100;
+                  const widthPct = ((task.scheduled_end_hour - task.scheduled_start_hour) / ganttMaxHour) * 100;
+                  const currentStatus = taskStatuses[task.task_id] || 'pending';
+
+                  return (
+                    <div key={`gantt-${task.task_id}`} className="grid grid-cols-[180px_1fr] gap-3 items-center">
+                      <div className="truncate">
+                        <p className="text-xs font-semibold text-gray-700 truncate">{task.task_name}</p>
+                        <p className="text-[11px] text-gray-400">Zone {task.zone}</p>
+                      </div>
+
+                      <div className="relative h-8 rounded-lg bg-gray-50 border border-gray-200 overflow-hidden">
+                        {ganttTicks.map((tick) => (
+                          <div
+                            key={`tick-line-${task.task_id}-${tick}`}
+                            className="absolute top-0 bottom-0 border-l border-gray-200/80"
+                            style={{ left: `${(tick / ganttMaxHour) * 100}%` }}
+                          />
+                        ))}
+
+                        <div
+                          className="absolute top-1 bottom-1 rounded-md px-2 flex items-center text-[10px] font-medium text-white whitespace-nowrap"
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${Math.max(widthPct, 4)}%`,
+                            backgroundColor: taskBarColor(currentStatus),
+                          }}
+                          title={`${task.task_name}: ${task.scheduled_start_hour.toFixed(1)}h - ${task.scheduled_end_hour.toFixed(1)}h`}
+                        >
+                          {task.task_id}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-4 mt-4 text-[11px] text-gray-500">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#3b82f6' }} /> Pending
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#10b981' }} /> Completed
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#f59e0b' }} /> Delayed
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#ef4444' }} /> Cancelled
+                </span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
       {/* Task Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
-        {tasks.map((task, i) => {
+        {tasksForDisplay.map((task, i) => {
           const risk = riskConfig[task.risk_label || 'Low'] || riskConfig.Low;
           const currentStatus = taskStatuses[task.task_id] || 'pending';
           const sc = statusConfig[currentStatus];
@@ -371,9 +537,15 @@ export default function PlanCards() {
                   <div className="flex items-center gap-2 text-xs text-gray-500">
                     <MapPin className="w-3.5 h-3.5" /> Zone {task.zone}
                   </div>
-                  {task.dependency && (
+                  {(typeof task.scheduled_start_hour === 'number' || typeof task.scheduled_end_hour === 'number') && (
                     <div className="flex items-center gap-2 text-xs text-gray-500">
-                      <TimerReset className="w-3.5 h-3.5" /> Depends on #{task.dependency}
+                      <Clock3 className="w-3.5 h-3.5" />
+                      Time {formatPlanHour(task.scheduled_start_hour)} - {formatPlanHour(task.scheduled_end_hour)}
+                    </div>
+                  )}
+                  {formatDependencyText(task) && (
+                    <div className="flex items-center gap-2 text-xs text-gray-500">
+                      <TimerReset className="w-3.5 h-3.5" /> Depends on #{formatDependencyText(task)}
                     </div>
                   )}
                   {task.weather_sensitive && (

@@ -151,7 +151,7 @@ export default function Sidebar() {
                 className="flex-1 min-w-0"
               >
                 <p className="text-white text-xs font-medium truncate">
-                  {user?.display_name || user?.email?.split('@')[0] || 'Manager'}
+                  {user?.displayName || user?.email?.split('@')[0] || 'Manager'}
                 </p>
                 <p className="text-gray-500 text-[10px] truncate">{user?.email || ''}</p>
               </motion.div>

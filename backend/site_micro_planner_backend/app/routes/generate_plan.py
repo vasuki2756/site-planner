@@ -258,7 +258,7 @@ async def generate_plan(
             task_list=task_list,
             weather=weather,
             rl_weights=rl_weights,
-            manpower_availability=request.manpower_availability
+            manpower_availability=request.manpower_availability,
         )
         disruption_factors = result.get("disruption_factors", [])
 

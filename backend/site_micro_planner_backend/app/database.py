@@ -10,7 +10,6 @@ from app.models.plan import Plan
 from app.models.base import Base
 
 SQLALCHEMY_DATABASE_URL = settings.database_url
-FALLBACK_SQLITE_URL = "sqlite:///./site_micro_planner.db"
 
 # Create engine with appropriate settings for SQLite or PostgreSQL
 if "postgresql" in SQLALCHEMY_DATABASE_URL:
@@ -21,15 +20,9 @@ if "postgresql" in SQLALCHEMY_DATABASE_URL:
         connect_args={"sslmode": "require", "connect_timeout": 5}
     )
 
-    # Fallback to local SQLite if PostgreSQL is unreachable from current network
-    try:
-        with engine.connect():
-            pass
-    except Exception:
-        engine = create_engine(
-            FALLBACK_SQLITE_URL,
-            connect_args={"check_same_thread": False}
-        )
+    # Fail fast if cloud PostgreSQL is unreachable so writes never silently drift to local DB.
+    with engine.connect():
+        pass
 else:
     # SQLite configuration
     engine = create_engine(

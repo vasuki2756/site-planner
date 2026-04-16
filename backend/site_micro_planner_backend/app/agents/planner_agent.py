@@ -1,5 +1,7 @@
 import json
 import joblib
+import math
+import importlib
 import os
 import re
 import pandas as pd
@@ -58,6 +60,9 @@ PHASE_KEYWORDS = [
     (5, "finishing", ["finish", "finishing", "paint", "flooring", "fixtures", "testing", "handover"]),
 ]
 
+DAY_WORK_HOURS = 8.0
+TIME_SLOT_HOURS = 0.5
+
 
 def _normalize_task_id(value: Any) -> str:
     return str(value).strip()
@@ -99,7 +104,8 @@ def _get_llm():
     global _llm_pipeline
     if _llm_pipeline is None:
         try:
-            from transformers import pipeline as hf_pipeline
+            transformers_module = importlib.import_module("transformers")
+            hf_pipeline = transformers_module.pipeline
             _llm_pipeline = hf_pipeline(
                 "text-generation",
                 model="distilgpt2",
@@ -234,15 +240,49 @@ class PlannerAgent:
 
             task["_score"] = base - risk_penalty - w_penalty + rl_adj
 
-        # --- Step 3: dependency-aware selection within manpower and time constraints ---
+        # --- Step 3: dependency-aware next-day scheduling by hours, manpower, and zone occupancy ---
         selected: List[Dict[str, Any]] = []
         selected_ids = set()
-        remaining_manpower = manpower_availability
         alerts: List[str] = []
 
-        # Calculate total hours available in a workday (8 hours with 70% efficiency factor)
-        max_hours_per_day = 8 * manpower_availability * 0.7
-        total_hours_selected = 0
+        slots_per_day = int(DAY_WORK_HOURS / TIME_SLOT_HOURS)
+        manpower_load = [0 for _ in range(slots_per_day)]
+        zone_load: Dict[str, List[bool]] = defaultdict(lambda: [False for _ in range(slots_per_day)])
+        task_end_slot: Dict[str, int] = {}
+
+        def _find_start_slot(task: Dict[str, Any]) -> int | None:
+            needed = int(task.get("manpower_required", 1) or 1)
+            if needed > manpower_availability:
+                return None
+
+            duration_hours = float(task.get("duration_hours", 0) or 0)
+            if duration_hours <= 0:
+                duration_hours = TIME_SLOT_HOURS
+            slots_needed = max(1, int(math.ceil(duration_hours / TIME_SLOT_HOURS)))
+
+            zone_key = str(task.get("zone") or "general").strip().lower() or "general"
+            deps = task.get("_valid_dependencies", [])
+            earliest = 0
+            if deps:
+                if not all(dep in task_end_slot for dep in deps):
+                    return None
+                earliest = max(task_end_slot[dep] for dep in deps)
+
+            latest_start = slots_per_day - slots_needed
+            for start in range(max(0, earliest), latest_start + 1):
+                end = start + slots_needed
+
+                zone_busy = any(zone_load[zone_key][i] for i in range(start, end))
+                if zone_busy:
+                    continue
+
+                manpower_ok = all(manpower_load[i] + needed <= manpower_availability for i in range(start, end))
+                if not manpower_ok:
+                    continue
+
+                return start
+
+            return None
 
         task_map = {t.get("_task_id_norm"): t for t in task_list if t.get("_task_id_norm")}
         task_ids = set(task_map.keys())
@@ -275,34 +315,68 @@ class PlannerAgent:
 
         ready = [task_map[tid] for tid, deg in indegree.items() if deg == 0]
         processed_ids = set()
+        unscheduled_ready_ids = set()
 
         while ready:
+            progress_made = False
+            next_ready: List[Dict[str, Any]] = []
             ready.sort(key=lambda t: (t.get("_phase_rank", 3), -t.get("_score", 0.0)))
-            task = ready.pop(0)
-            tid = task.get("_task_id_norm")
-            if not tid or tid in processed_ids:
-                continue
 
-            processed_ids.add(tid)
-            deps = task.get("_valid_dependencies", [])
-            prereq_ready = all(dep in selected_ids for dep in deps)
+            for task in ready:
+                tid = task.get("_task_id_norm")
+                if not tid or tid in processed_ids:
+                    continue
 
-            needed = int(task.get("manpower_required", 1) or 1)
-            task_hours = float(task.get("duration_hours", 0) or 0)
+                deps = task.get("_valid_dependencies", [])
+                prereq_ready = all(dep in selected_ids for dep in deps)
+                start_slot = _find_start_slot(task) if prereq_ready else None
 
-            if prereq_ready and needed <= remaining_manpower and total_hours_selected + task_hours <= max_hours_per_day:
-                selected.append(task)
-                selected_ids.add(tid)
-                remaining_manpower -= needed
-                total_hours_selected += task_hours
+                if prereq_ready and start_slot is not None:
+                    needed = int(task.get("manpower_required", 1) or 1)
+                    duration_hours = float(task.get("duration_hours", 0) or 0)
+                    if duration_hours <= 0:
+                        duration_hours = TIME_SLOT_HOURS
+                    slots_needed = max(1, int(math.ceil(duration_hours / TIME_SLOT_HOURS)))
+                    end_slot = start_slot + slots_needed
+                    zone_key = str(task.get("zone") or "general").strip().lower() or "general"
 
-            for child_id in children.get(tid, []):
-                indegree[child_id] -= 1
-                if indegree[child_id] == 0:
-                    ready.append(task_map[child_id])
+                    for i in range(start_slot, end_slot):
+                        manpower_load[i] += needed
+                        zone_load[zone_key][i] = True
 
-        if len(processed_ids) < len(task_ids):
-            cyclic_ids = sorted(list(task_ids - processed_ids))
+                    task_end_slot[tid] = end_slot
+                    task["_scheduled_start_hour"] = round(start_slot * TIME_SLOT_HOURS, 2)
+                    task["_scheduled_end_hour"] = round(end_slot * TIME_SLOT_HOURS, 2)
+                    selected.append(task)
+                    selected_ids.add(tid)
+                    processed_ids.add(tid)
+                    unscheduled_ready_ids.discard(tid)
+                    progress_made = True
+
+                    for child_id in children.get(tid, []):
+                        indegree[child_id] -= 1
+                        if indegree[child_id] == 0:
+                            next_ready.append(task_map[child_id])
+                else:
+                    next_ready.append(task)
+                    unscheduled_ready_ids.add(tid)
+
+            if not progress_made:
+                break
+
+            ready = next_ready
+
+        if unscheduled_ready_ids:
+            deferred_preview = ", ".join(sorted(list(unscheduled_ready_ids))[:5])
+            alerts.append(
+                f"📌 Some ready tasks could not fit into tomorrow's work window and were deferred: {deferred_preview}."
+            )
+
+        cyclic_ids = sorted([
+            tid for tid, deg in indegree.items()
+            if deg > 0 and tid not in selected_ids
+        ])
+        if cyclic_ids:
             alerts.append(
                 f"🔁 Dependency cycle detected among tasks: {', '.join(cyclic_ids[:5])}. "
                 "Cycle tasks were deprioritized."
@@ -312,16 +386,32 @@ class PlannerAgent:
                 [task_map[tid] for tid in cyclic_ids],
                 key=lambda t: (t.get("_phase_rank", 3), -t.get("_score", 0.0)),
             ):
-                needed = int(task.get("manpower_required", 1) or 1)
-                task_hours = float(task.get("duration_hours", 0) or 0)
                 tid = task.get("_task_id_norm")
                 if tid in selected_ids:
                     continue
-                if needed <= remaining_manpower and total_hours_selected + task_hours <= max_hours_per_day:
+
+                start_slot = _find_start_slot(task)
+                if start_slot is not None:
+                    needed = int(task.get("manpower_required", 1) or 1)
+                    duration_hours = float(task.get("duration_hours", 0) or 0)
+                    if duration_hours <= 0:
+                        duration_hours = TIME_SLOT_HOURS
+                    slots_needed = max(1, int(math.ceil(duration_hours / TIME_SLOT_HOURS)))
+                    end_slot = start_slot + slots_needed
+                    zone_key = str(task.get("zone") or "general").strip().lower() or "general"
+
+                    for i in range(start_slot, end_slot):
+                        manpower_load[i] += needed
+                        zone_load[zone_key][i] = True
+
+                    task_end_slot[tid] = end_slot
+                    task["_scheduled_start_hour"] = round(start_slot * TIME_SLOT_HOURS, 2)
+                    task["_scheduled_end_hour"] = round(end_slot * TIME_SLOT_HOURS, 2)
                     selected.append(task)
                     selected_ids.add(tid)
-                    remaining_manpower -= needed
-                    total_hours_selected += task_hours
+
+        peak_manpower_used = max(manpower_load) if manpower_load else 0
+        remaining_manpower = max(0, manpower_availability - peak_manpower_used)
 
         # --- Step 4: risk alerts ---
         high_risk_count = sum(1 for t in selected if t.get("risk_label") == "High")
@@ -333,7 +423,9 @@ class PlannerAgent:
                 alerts.append(
                     f"Rain probability {rain_prob}% — weather-sensitive tasks at risk: {', '.join(weather_tasks)}"
                 )
-        if remaining_manpower < 2 and remaining_manpower < manpower_availability * 0.1:
+        if peak_manpower_used >= manpower_availability:
+            alerts.append("Manpower reached full capacity during one or more time slots.")
+        elif remaining_manpower < 2 and manpower_availability > 1:
             alerts.append("Manpower nearly fully allocated — minimal buffer.")
         
         # Alert if tasks were excluded due to time constraints
@@ -344,6 +436,12 @@ class PlannerAgent:
         
         if excluded_high_priority > 0:
             alerts.append(f"⏱️ {excluded_high_priority} high-priority task(s) could not fit in the workday — consider rescheduling or adding more resources.")
+
+        deferred_count = len(task_list) - len(selected)
+        if deferred_count > 0:
+            alerts.append(
+                f"📌 Next-day plan selected {len(selected)} task(s); {deferred_count} remaining task(s) deferred to upcoming days."
+            )
 
         disruption_factors = self._infer_disruption_factors(selected, weather)
         if disruption_factors:
@@ -372,6 +470,8 @@ class PlannerAgent:
                 "phase_rank": t.get("_phase_rank", 3),
                 "phase_label": t.get("_phase_label", "structure"),
                 "scheduled_after": t.get("_valid_dependencies", []),
+                "scheduled_start_hour": t.get("_scheduled_start_hour", 0.0),
+                "scheduled_end_hour": t.get("_scheduled_end_hour", 0.0),
             })
 
         return {
@@ -434,7 +534,7 @@ class PlannerAgent:
     ) -> str:
         """Build a human-readable PM summary. Uses LLM if available, otherwise a template."""
         n = len(selected)
-        used = total_manpower - remaining
+        total_allocated = sum(int(t.get("manpower_required", 1) or 1) for t in selected)
         high = sum(1 for t in selected if t.get("risk_label") == "High")
         med = sum(1 for t in selected if t.get("risk_label") == "Medium")
         low = sum(1 for t in selected if t.get("risk_label") == "Low")
@@ -448,7 +548,7 @@ class PlannerAgent:
             try:
                 prompt = (
                     f"Write a 2-sentence construction project manager summary for tomorrow's plan: "
-                    f"{n} tasks scheduled, {used}/{total_manpower} workers allocated, "
+                    f"{n} tasks scheduled, total workers allocated {total_allocated}, "
                     f"weather {desc} {temp}°C {rain}% rain chance, "
                     f"{high} high-risk {med} medium-risk {low} low-risk tasks. "
                     f"{'Alerts: ' + '; '.join(alerts) if alerts else 'No critical alerts.'}\n"
@@ -474,7 +574,7 @@ class PlannerAgent:
 
         # Fallback template summary
         return (
-            f"Tomorrow's plan includes {n} task(s) using {used} of {total_manpower} available workers. "
+            f"Tomorrow's plan includes {n} task(s) with total workers allocated: {total_allocated}. "
             f"Weather: {desc}, {temp}°C, {rain}% rain chance. "
             f"Risk breakdown: {high} high, {med} medium, {low} low. "
             f"{'⚠️ ' + ' | '.join(alerts) if alerts else '✅ No critical alerts.'}"

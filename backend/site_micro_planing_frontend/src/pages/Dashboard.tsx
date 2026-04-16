@@ -73,8 +73,11 @@ export default function Dashboard() {
         })
       );
 
-    // Try to get weather and plan info from last plan
-    const lastPlan = localStorage.getItem('lastPlan');
+    // Try to get weather and plan info from last plan for this user.
+    const userPrefix = user?.id ? `user:${user.id}:` : '';
+    const lastPlan = userPrefix
+      ? localStorage.getItem(`${userPrefix}lastPlan`)
+      : localStorage.getItem('lastPlan');
     if (lastPlan) {
       try {
         const data = JSON.parse(lastPlan);
@@ -90,7 +93,9 @@ export default function Dashboard() {
           setTasksFromPlan(innerPlan.selected_tasks.length);
         }
 
-        const loc = localStorage.getItem('lastPlanLocation');
+        const loc = userPrefix
+          ? localStorage.getItem(`${userPrefix}lastPlanLocation`)
+          : localStorage.getItem('lastPlanLocation');
         if (loc) {
           getWeather(loc)
             .then((res) => setWeather(res.data))
@@ -98,7 +103,7 @@ export default function Dashboard() {
         }
       } catch { /* ignore */ }
     }
-  }, []);
+  }, [user?.id]);
 
   const weights = stats?.rl_weights || {};
 
@@ -212,18 +217,25 @@ export default function Dashboard() {
           {/* RL Weights */}
           <div className="bg-white rounded-2xl border border-gray-100 p-5">
             <h3 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
-              <span className="text-lg">🧠</span> RL Model State
+              <span className="text-lg">🧠</span> RL Model State (Global)
             </h3>
             {Object.keys(weights).length > 0 ? (
               <div className="space-y-3">
-                {Object.entries(weights).map(([key, val]) => {
-                  const label = key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-                  const isNeg = val < 0;
+                {(
+                  [
+                    ['general_weight', weights.general_weight ?? 0],
+                    ['manpower_penalty', weights.manpower_penalty ?? 0],
+                    ['weather_penalty', weights.weather_penalty ?? 0],
+                  ] as Array<[string, number]>
+                ).map(([key, val]) => {
+                  const label = key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+                  const numericVal = Number(val);
+                  const isNeg = numericVal < 0;
                   return (
                     <div key={key} className="flex items-center justify-between">
                       <span className="text-xs text-gray-500">{label}</span>
                       <span className={`text-sm font-bold tabular-nums ${isNeg ? 'text-red-500' : 'text-emerald-600'}`}>
-                        {val >= 0 ? '+' : ''}{val.toFixed(3)}
+                        {numericVal >= 0 ? '+' : ''}{numericVal.toFixed(3)}
                       </span>
                     </div>
                   );
